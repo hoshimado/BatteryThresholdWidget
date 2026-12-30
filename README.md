@@ -1,0 +1,2 @@
+# BatteryThresholdWidget
+バッテリー残量到達予測ウィジェット

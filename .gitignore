@@ -1,5 +1,6 @@
 
 /dist/
+testResults.xml
 
 # -----------------------------------------------------------------------------------------------------
 # Created by https://www.toptal.com/developers/gitignore/api/windows,batch,powershell

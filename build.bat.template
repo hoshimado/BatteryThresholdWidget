@@ -1,0 +1,31 @@
+@echo off
+echo Cleaning the dist folder...
+if not exist "%~dp0dist" mkdir "%~dp0dist"
+del /F /Q "%~dp0dist\*" 
+
+echo Generating the EXE input script (merging source files)...
+powershell -ExecutionPolicy Bypass -File "%~dp0scripts\Build-Exe-Style-Code.ps1"
+if errorlevel 1 exit /b %errorlevel%
+
+echo Copying additional files to the dist folder...
+copy "%~dp0src\config.json" "%~dp0dist\config.json"
+copy "%~dp0version.json" "%~dp0dist\version.json"
+copy "%~dp0README.md" "%~dp0dist\README.md"
+copy "%~dp0CONFIGURATION.md" "%~dp0dist\CONFIGURATION.md"
+copy "%~dp0LICENSE" "%~dp0dist\LICENSE"
+if errorlevel 1 exit /b %errorlevel%
+
+
+echo Checking for the installed PS2EXE module...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $ps2exeModule = Get-Module -ListAvailable -Name ps2exe | Select-Object -First 1; if ($null -eq $ps2exeModule) { Write-Host 'PS2EXE is not installed. EXE conversion was skipped. Pre-install PS2EXE before running this build again.'; exit 1 }"
+if errorlevel 1 (
+    echo Merged script generation completed without EXE conversion.
+    exit /b 0
+)
+echo PS2EXE is installed. Continuing with EXE conversion...
+
+echo Converting merged PowerShell script to EXE...
+set "WIDGET_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; try { Import-Module ps2exe -ErrorAction Stop; $versionInfo = Get-Content -LiteralPath (Join-Path $env:WIDGET_DIR 'dist\version.json') -Raw | ConvertFrom-Json; $version = [string]$versionInfo.version; if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'version.json must contain a version in x.y.z format.' }; Invoke-PS2EXE -InputFile (Join-Path $env:WIDGET_DIR 'dist\BatteryThresholdWidget-Exe.ps1') -OutputFile (Join-Path $env:WIDGET_DIR 'dist\BatteryThresholdWidget.exe') -noConsole -STA -iconFile (Join-Path $env:WIDGET_DIR 'assets\BatteryThresholdWidget-m256-48-32-16.ico') -version ($version + '.0') -title 'BatteryThresholdWidget' -product 'BatteryThresholdWidget' -ErrorAction Stop } catch { [Console]::Error.WriteLine($_); exit 1 }"
+if errorlevel 1 exit /b %errorlevel%
+REM pause

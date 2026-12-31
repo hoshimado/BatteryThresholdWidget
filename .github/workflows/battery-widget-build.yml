@@ -16,6 +16,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Run BatteryWidget unit tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+          $testScript = Join-Path $env:GITHUB_WORKSPACE 'tests\BatteryRuntimeLogic.Tests.ps1'
+          Invoke-Pester -Script $testScript -EnableExit
+
       - name: Install NuGet provider and PS2EXE
         shell: powershell
         run: |
@@ -28,7 +36,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $widgetPath = Join-Path $env:GITHUB_WORKSPACE 'develop\BatteryThresholdWidget'
+          $widgetPath = $env:GITHUB_WORKSPACE
           $buildScript = Join-Path $widgetPath 'build.bat'
           Copy-Item (Join-Path $widgetPath 'build.bat.template') $buildScript -Force
           & $buildScript

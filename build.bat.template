@@ -10,9 +10,9 @@ if errorlevel 1 exit /b %errorlevel%
 echo Copying additional files to the dist folder...
 copy "%~dp0src\config.json" "%~dp0dist\config.json"
 copy "%~dp0version.json" "%~dp0dist\version.json"
-copy "%~dp0README-Pub.md" "%~dp0dist\README.md"
+copy "%~dp0README.md" "%~dp0dist\README.md"
 copy "%~dp0CONFIGURATION.md" "%~dp0dist\CONFIGURATION.md"
-copy "%~dp0..\..\LICENSE" "%~dp0dist\LICENSE"
+copy "%~dp0LICENSE" "%~dp0dist\LICENSE"
 if errorlevel 1 exit /b %errorlevel%
 
 

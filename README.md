@@ -26,6 +26,8 @@ Windowsの通知領域ではなく、デスクトップ上の小さな半透明�
 
 ## ダウンロードと起動
 
+配布用Zipは、[GitHub Releasesの最新版ページ](https://github.com/hoshimado/BatteryThresholdWidget/releases)からダウンロードしてください。Releasesの「Assets」にある `BatteryThresholdWidget-vX.Y.Z.zip` が配布用ファイルです。
+
 配布Zipを展開し、次のファイルを同じフォルダー内に置いたまま使用します。
 
 ```text

@@ -1,0 +1,66 @@
+name: Build BatteryWidget
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install NuGet provider and PS2EXE
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force -ErrorAction Stop
+          Install-Module -Name ps2exe -Scope CurrentUser -Repository PSGallery -Force -AllowClobber -ErrorAction Stop
+
+      - name: Build BatteryWidget
+        id: build
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $widgetPath = Join-Path $env:GITHUB_WORKSPACE 'develop\BatteryThresholdWidget'
+          $buildScript = Join-Path $widgetPath 'build.bat'
+          Copy-Item (Join-Path $widgetPath 'build.bat.template') $buildScript -Force
+          & $buildScript
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          # Artifactに含めるファイルを増やす場合は、この配列にファイル名を追加する。
+          $distPath = Join-Path $widgetPath 'dist'
+          $filesToPackage = @(
+            'BatteryThresholdWidget.exe',
+            'config.json',
+            'LICENSE',
+            'README.md',
+            'CONFIGURATION.md'
+          )
+          $artifactFiles = $filesToPackage | ForEach-Object {
+            Join-Path $distPath $_
+          }
+
+          $delimiter = [guid]::NewGuid().ToString()
+          $outputLines = @("files<<$delimiter") + $artifactFiles + @($delimiter)
+          $utf8NoBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+          [System.IO.File]::AppendAllText(
+            $env:GITHUB_OUTPUT,
+            ($outputLines -join "`n") + "`n",
+            $utf8NoBom
+          )
+
+      - name: Upload BatteryWidget artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BatteryWidget
+          path: ${{ steps.build.outputs.files }}
+          if-no-files-found: error

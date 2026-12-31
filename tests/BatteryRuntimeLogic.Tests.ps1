@@ -1,0 +1,242 @@
+$sourceDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) "src"
+$modulePath = Join-Path $sourceDirectory "BatteryRuntimeLogic.psm1"
+Import-Module $modulePath -Force
+
+Describe "Get-BatteryRuntimeStatus" {
+    It "distinguishes discharge, charging, AC idle, full, unknown, and missing" {
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Offline `
+            -BatteryChargeStatus 0 -BatteryPercent 75) | Should Be "Discharging"
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Online `
+            -BatteryChargeStatus 8 -BatteryPercent 75) | Should Be "Charging"
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Online `
+            -BatteryChargeStatus 0 -BatteryPercent 75) | Should Be "AcConnected"
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Online `
+            -BatteryChargeStatus 0 -BatteryPercent 100) | Should Be "FullyCharged"
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Unknown `
+            -BatteryChargeStatus 0 -BatteryPercent 75) | Should Be "Unknown"
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Online `
+            -BatteryChargeStatus 255 -BatteryPercent 75) | Should Be "Unknown"
+        (Get-BatteryRuntimeStatus -BatteryPresent $true -PowerLineStatus Online `
+            -BatteryChargeStatus 0 -BatteryPercent 101) | Should Be "Unknown"
+        (Get-BatteryRuntimeStatus -BatteryPresent $false -PowerLineStatus Unknown `
+            -BatteryChargeStatus 255 -BatteryPercent $null) | Should Be "Missing"
+    }
+}
+
+Describe "Update-BatteryRuntime" {
+    BeforeEach {
+        $script:state = New-BatteryRuntimeState
+    }
+
+    It "initializes from the OS estimate and subtracts unbiased elapsed time" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 -BatteryHistoryCount 21 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 75.0
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1300000000 `
+            -Threshold 30 -BatteryHistoryCount 21 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 74.5
+    }
+
+    It "does not subtract time spent asleep when the unbiased counter did not advance" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 75.0
+    }
+
+    It "does not recalculate on periodic samples while the percentage is unchanged" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 100 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 100 -CurrentUnbiasedTime 1600000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 61.5
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 200 -CurrentUnbiasedTime 2200000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 60.5
+        $script:state.MinutesPerPercentHistory[0] | Should Be 2.5
+    }
+
+    It "recalculates once at the first periodic sample after a percentage change" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 100 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 79 -EstimatedRunTime 120 -CurrentUnbiasedTime 1300000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 62.0
+        $script:state.IsEstimateRecalculationPending | Should Be $true
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 79 -EstimatedRunTime 120 -CurrentUnbiasedTime 1600000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be (49.0 * 120.0 / 79.0)
+        $script:state.IsEstimateRecalculationPending | Should Be $false
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 79 -EstimatedRunTime 200 -CurrentUnbiasedTime 2200000000 `
+            -Threshold 30 -BatteryHistoryCount 1 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be ((49.0 * 120.0 / 79.0) - 1.0)
+        $script:state.MinutesPerPercentHistory[0] | Should Be (200.0 / 79.0)
+    }
+
+    It "uses the median and keeps no more than BatteryHistoryCount samples" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 160 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 -BatteryHistoryCount 2 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 80 -CurrentUnbiasedTime 1600000000 `
+            -Threshold 30 -BatteryHistoryCount 2 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 40 -CurrentUnbiasedTime 2200000000 `
+            -Threshold 30 -BatteryHistoryCount 2 | Out-Null
+
+        $script:state.MinutesPerPercentHistory.Count | Should Be 2
+        $script:state.RemainingMinutes | Should Be 98.0
+    }
+
+    It "keeps the estimate unknown until a valid runtime sample arrives" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 0 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be $null
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1600000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 75.0
+    }
+
+    It "rejects negative and explicitly filtered runtime values" {
+        foreach ($invalidRunTime in @(-1, 71582788, 4294967295)) {
+            $state = New-BatteryRuntimeState
+            Update-BatteryRuntime -State $state -Status Discharging `
+                -BatteryPercent 80 -EstimatedRunTime $invalidRunTime `
+                -CurrentUnbiasedTime 1000000000 -Threshold 30 | Out-Null
+
+            $state.MinutesPerPercentHistory.Count | Should Be 0
+            $state.RemainingMinutes | Should Be $null
+        }
+    }
+
+    It "leaves the estimate unknown when BatteryHistoryCount is zero or negative" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 -BatteryHistoryCount 0 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be $null
+        $script:state.MinutesPerPercentHistory.Count | Should Be 0
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 30 -EstimatedRunTime 120 -CurrentUnbiasedTime 1600000000 `
+            -Threshold 30 -BatteryHistoryCount -1 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be $null
+    }
+
+    It "also disables a retained estimate when BatteryHistoryCount becomes zero during missing data" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Missing `
+            -CurrentUnbiasedTime 1600000000 -Threshold 30 -BatteryHistoryCount 0 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be $null
+        $script:state.MinutesPerPercentHistory.Count | Should Be 0
+    }
+
+    It "returns zero at or below the target and never goes negative" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 30 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 0.0
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 30 -EstimatedRunTime 120 -CurrentUnbiasedTime 20000000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 0.0
+    }
+
+    It "sets the estimate to zero immediately when the percentage reaches the target" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 30 -EstimatedRunTime 120 -CurrentUnbiasedTime 1100000000 `
+            -Threshold 30 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 0.0
+        $script:state.IsEstimateRecalculationPending | Should Be $true
+    }
+
+    It "preserves and continues the previous estimate when battery data is missing or unknown" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Missing `
+            -CurrentUnbiasedTime 1600000000 -Threshold 30 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be 74.0
+        $script:state.MinutesPerPercentHistory.Count | Should Be 1
+
+        Update-BatteryRuntime -State $script:state -Status Unknown `
+            -CurrentUnbiasedTime 2200000000 -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 73.0
+    }
+
+    It "holds the estimate after a failed or rolled-back counter and re-baselines" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime $null `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 75.0
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 5000000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 75.0
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 4000000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 75.0
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 4300000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 74.5
+    }
+
+    It "clears prediction state on charging, AC, or full charge and reinitializes discharge" {
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 | Out-Null
+        Update-BatteryRuntime -State $script:state -Status AcConnected `
+            -BatteryPercent 80 -CurrentUnbiasedTime 1600000000 -Threshold 30 | Out-Null
+
+        $script:state.RemainingMinutes | Should Be $null
+        $script:state.MinutesPerPercentHistory.Count | Should Be 0
+
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 80 -CurrentUnbiasedTime 2200000000 `
+            -Threshold 30 | Out-Null
+        $script:state.RemainingMinutes | Should Be 50.0
+    }
+}

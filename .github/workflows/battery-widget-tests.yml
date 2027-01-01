@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  BATTERY_WIDGET_PATH: ${{ vars.BATTERY_WIDGET_PATH }}
+
 jobs:
   test:
     runs-on: windows-latest
@@ -30,5 +33,25 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-          $testScript = Join-Path $env:GITHUB_WORKSPACE 'tests\BatteryRuntimeLogic.Tests.ps1'
+
+          $widgetRelativePath = $env:BATTERY_WIDGET_PATH
+          if ([string]::IsNullOrWhiteSpace($widgetRelativePath)) {
+            $widgetRelativePath = '.'
+          }
+          if ([System.IO.Path]::IsPathRooted($widgetRelativePath)) {
+            throw 'BATTERY_WIDGET_PATH must be relative to the repository root.'
+          }
+
+          $workspacePath = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
+          $widgetPath = [System.IO.Path]::GetFullPath((Join-Path $workspacePath $widgetRelativePath))
+          $workspacePrefix = $workspacePath.TrimEnd('\') + '\'
+          if (-not $widgetPath.Equals($workspacePath, [System.StringComparison]::OrdinalIgnoreCase) -and
+              -not $widgetPath.StartsWith($workspacePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'BATTERY_WIDGET_PATH must resolve inside the repository.'
+          }
+
+          $testScript = Join-Path (Join-Path $widgetPath 'tests') 'BatteryRuntimeLogic.Tests.ps1'
+          if (-not (Test-Path -LiteralPath $testScript -PathType Leaf)) {
+            throw "Test script was not found: $testScript"
+          }
           Invoke-Pester -Path $testScript -CI

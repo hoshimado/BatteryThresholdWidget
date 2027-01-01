@@ -18,6 +18,7 @@
 3. PowerShellから次を実行します。
 
    ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
    .\scripts\Publish-Release.ps1
    ```
 
@@ -27,6 +28,18 @@
 5. GitHubのDraft Releaseを確認します。タグ、リリースノート、Zipの内容とファイル名を確認し、問題がなければ公開します。安定版を公開する場合は最新リリースとして設定してください。
 
 スクリプトがエラーになった場合は、エラー内容を解消してから再実行してください。タグが既に作成済みでも、そのタグが現在のコミットを指し、同じタグのReleaseがまだ存在しなければ再開できます。既にDraftまたは公開済みReleaseがある場合は、重複作成せずGitHub上で内容を確認してください。
+
+#### Releaseに登録される内容について
+
+「Release」には、上記で作成された「配布Zip」ファイルの他に、
+タグ作成時点でリポジトリの内容を含むzipファイルとtarballを
+ダウンロードするためのリンクを自動的に含むことに留意してください。
+これは、GitHub Release の仕様です。
+
+https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
+> GitHub will automatically include links to download a zip file and a tarball containing the contents of the repository at the point of the tag's creation.
+> 
+
 
 ## 配布Zip
 

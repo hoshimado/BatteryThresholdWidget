@@ -4,9 +4,15 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
+
+env:
+  BATTERY_WIDGET_PATH: ${{ vars.BATTERY_WIDGET_PATH }}
 
 jobs:
   build:
@@ -28,9 +34,32 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $widgetPath = $env:GITHUB_WORKSPACE
-          $buildScript = Join-Path $widgetPath 'build.bat'
-          Copy-Item (Join-Path $widgetPath 'build.bat.template') $buildScript -Force
+          $widgetRelativePath = $env:BATTERY_WIDGET_PATH
+          if ([string]::IsNullOrWhiteSpace($widgetRelativePath)) {
+            $widgetRelativePath = '.'
+          }
+          if ([System.IO.Path]::IsPathRooted($widgetRelativePath)) {
+            throw 'BATTERY_WIDGET_PATH must be relative to the repository root.'
+          }
+
+          $workspacePath = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
+          $widgetPath = [System.IO.Path]::GetFullPath((Join-Path $workspacePath $widgetRelativePath))
+          $workspacePrefix = $workspacePath.TrimEnd('\') + '\'
+          if (-not $widgetPath.Equals($workspacePath, [System.StringComparison]::OrdinalIgnoreCase) -and
+              -not $widgetPath.StartsWith($workspacePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'BATTERY_WIDGET_PATH must resolve inside the repository.'
+          }
+          if (-not (Test-Path -LiteralPath $widgetPath -PathType Container)) {
+            throw "Widget directory was not found: $widgetPath"
+          }
+
+          $scriptsPath = Join-Path $widgetPath 'scripts'
+          $buildTemplate = Join-Path $scriptsPath 'build.bat.template'
+          if (-not (Test-Path -LiteralPath $buildTemplate -PathType Leaf)) {
+            throw "Build template was not found: $buildTemplate"
+          }
+          $buildScript = Join-Path $scriptsPath 'build.bat'
+          Copy-Item -LiteralPath $buildTemplate -Destination $buildScript -Force
           & $buildScript
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
@@ -41,9 +70,9 @@ jobs:
           $filesToPackage = @(
             'BatteryThresholdWidget.exe',
             'config.json',
+            'CONFIGURATION.md',
             'LICENSE',
-            'README.md',
-            'CONFIGURATION.md'
+            'README.md'
           )
           $artifactFiles = $filesToPackage | ForEach-Object {
             Join-Path $distPath $_

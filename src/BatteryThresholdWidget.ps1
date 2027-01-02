@@ -120,6 +120,27 @@ function ConvertTo-WidgetColor {
     return [System.Drawing.Color]::FromName($ColorValue)
 }
 
+# 残り時間の計算はUIから分離し、単体テスト可能なモジュールで管理する。
+# TODO: 現状、起動時の設定ファイルの初期化処理もはいっている。「バッテリー残量算出」とは別なので、別のモジュールに分けるかは要検討（分けると可読性は上がるが、マージ処理が増える）。
+# <BUILD:INLINE BatteryRuntimeLogic.psm1>
+Import-Module (Join-Path $MySelfDir "BatteryRuntimeLogic.psm1") -Force
+# </BUILD:INLINE BatteryRuntimeLogic.psm1>
+
+try {
+    Initialize-WidgetConfigFile `
+        -ConfigPath $CONFIG_PATH `
+        -DefaultConfigPath (Join-Path $MySelfDir "config.json.default")
+}
+catch {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show(
+        "設定ファイルを初期化できません。`r`n$($_.Exception.Message)",
+        "設定エラー",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Error
+    ) | Out-Null
+    exit 1
+}
 Read-WidgetConfig -CONFIG_PATH $CONFIG_PATH
 
 
@@ -127,10 +148,6 @@ Read-WidgetConfig -CONFIG_PATH $CONFIG_PATH
 
 
 
-# 残り時間の計算はUIから分離し、単体テスト可能なモジュールで管理する。
-# <BUILD:INLINE BatteryRuntimeLogic.psm1>
-Import-Module (Join-Path $MySelfDir "BatteryRuntimeLogic.psm1") -Force
-# </BUILD:INLINE BatteryRuntimeLogic.psm1>
 $script:batteryRuntimeState = New-BatteryRuntimeState
 
 # 表示データを取得して返す。

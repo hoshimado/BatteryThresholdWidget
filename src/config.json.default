@@ -1,4 +1,4 @@
-﻿{
+{
     "UiBackgroundColor": "LightYellow",
     "UiBackgroundColor_Reference": "LightYellow, LightGreen, LightBlue, LightPink, LightGrayなど。もしくは、RGB値を指定することも可能（例: #FF0000）",
     "UiWindowOpacity": 0.5,

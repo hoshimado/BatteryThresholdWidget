@@ -29,7 +29,7 @@ Windowsの通知領域ではなく、デスクトップ上の小さな半透明�
 
 ```text
 BatteryThresholdWidget.exe
-config.json
+config.json.default
 LICENSE
 README.md
 CONFIGURATION.md
@@ -38,6 +38,13 @@ CONFIGURATION.md
 `BatteryThresholdWidget.exe` をダブルクリックして起動します。
 
 ウィンドウは常に前面に表示され、タスクバーには表示されません。
+
+### 「`config.json.default`」について
+
+初回起動時に `config.json.default` から `config.json` が作成されます。設定を変更する場合は `config.json` を編集してください。`config.json.default` は初期設定用のひな型なので、編集せず残してください。ひな型がない場合は `config.json` を作成せず、アプリ内の既定値をメモリー上で使用します。
+
+アプリを更新する場合は、新しい配布Zipを既存のフォルダーへ展開してください。Zipには `config.json` が含まれないため、既存の設定は上書きされず、そのまま引き継がれます。`config.json.default` が更新されても、既存の `config.json` には影響しません。
+
 
 ### 初回起動時にWindowsによる警告が表示された場合
 

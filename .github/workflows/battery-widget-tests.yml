@@ -50,7 +50,7 @@ jobs:
             throw 'BATTERY_WIDGET_PATH must resolve inside the repository.'
           }
 
-          $testScript = Join-Path (Join-Path $widgetPath 'tests') 'BatteryRuntimeLogic.Tests.ps1'
+          $testScript = Join-Path (Join-Path $widgetPath 'tests') 'BatteryWidgetCore.Tests.ps1'
           if (-not (Test-Path -LiteralPath $testScript -PathType Leaf)) {
             throw "Test script was not found: $testScript"
           }

@@ -39,6 +39,172 @@ function Initialize-WidgetConfigFile {
     }
 }
 
+function Get-WidgetRuntimeData {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [int]$BatteryHistoryCount
+    )
+
+    $runtimeData = @{
+        WindowX = $null
+        WindowY = $null
+        MinutesPerPercentHistory = @()
+    }
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return $runtimeData
+    }
+
+    try {
+        $document = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $document -or
+            $document -isnot [System.Management.Automation.PSCustomObject]) {
+            return $runtimeData
+        }
+
+        foreach ($coordinateName in @("WindowX", "WindowY")) {
+            $coordinateProperty = $document.PSObject.Properties[$coordinateName]
+            if ($null -eq $coordinateProperty) {
+                continue
+            }
+
+            $coordinate = ConvertTo-FiniteNumber $coordinateProperty.Value
+            if ($null -ne $coordinate -and
+                $coordinate -eq [Math]::Truncate($coordinate) -and
+                $coordinate -ge [int]::MinValue -and
+                $coordinate -le [int]::MaxValue) {
+                $runtimeData[$coordinateName] = [int]$coordinate
+            }
+        }
+
+        if ($BatteryHistoryCount -le 0) {
+            return $runtimeData
+        }
+
+        $historyProperty = $document.PSObject.Properties["MinutesPerPercentHistory"]
+        if ($null -eq $historyProperty -or
+            $historyProperty.Value -isnot [System.Array]) {
+            return $runtimeData
+        }
+
+        $validHistory = @(
+            foreach ($value in @($historyProperty.Value)) {
+                $number = ConvertTo-FiniteNumber $value
+                if ($null -ne $number -and $number -gt 0) {
+                    $number
+                }
+            }
+        )
+        if ($validHistory.Count -gt $BatteryHistoryCount) {
+            $validHistory = @($validHistory | Select-Object -Last $BatteryHistoryCount)
+        }
+        $runtimeData.MinutesPerPercentHistory = $validHistory
+    }
+    catch {
+        return @{
+            WindowX = $null
+            WindowY = $null
+            MinutesPerPercentHistory = @()
+        }
+    }
+
+    return $runtimeData
+}
+
+function Save-WidgetRuntimeData {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $true)]
+        [int]$WindowX,
+        [Parameter(Mandatory = $true)]
+        [int]$WindowY,
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [object[]]$MinutesPerPercentHistory
+    )
+
+    $document = @{
+        WindowX = $WindowX
+        WindowY = $WindowY
+        MinutesPerPercentHistory = @($MinutesPerPercentHistory)
+    }
+    $json = ConvertTo-Json -InputObject $document -Depth 4
+    $temporaryPath = Join-Path (Split-Path -Parent $Path) (
+        [System.IO.Path]::GetFileName($Path) + "." +
+        [guid]::NewGuid().ToString("N") + ".tmp"
+    )
+    $backupPath = Join-Path (Split-Path -Parent $Path) (
+        [System.IO.Path]::GetFileName($Path) + "." +
+        [guid]::NewGuid().ToString("N") + ".bak"
+    )
+
+    try {
+        [System.IO.File]::WriteAllText(
+            $temporaryPath,
+            $json,
+            (New-Object System.Text.UTF8Encoding($false))
+        )
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            [System.IO.File]::Replace($temporaryPath, $Path, $backupPath)
+        }
+        else {
+            [System.IO.File]::Move($temporaryPath, $Path)
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
+            Remove-Item -LiteralPath $temporaryPath -Force
+        }
+        if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
+            Remove-Item -LiteralPath $backupPath -Force
+        }
+    }
+}
+
+function Get-WidgetWindowLocation {
+    param(
+        [object]$SavedX,
+        [object]$SavedY,
+        [int]$Width,
+        [int]$Height,
+        [System.Drawing.Rectangle[]]$WorkingAreas
+    )
+
+    $x = ConvertTo-FiniteNumber $SavedX
+    $y = ConvertTo-FiniteNumber $SavedY
+    if ($null -eq $x -or $null -eq $y -or
+        $x -ne [Math]::Truncate($x) -or $y -ne [Math]::Truncate($y) -or
+        $x -lt [int]::MinValue -or $x -gt [int]::MaxValue -or
+        $y -lt [int]::MinValue -or $y -gt [int]::MaxValue) {
+        return New-Object System.Drawing.Point(0, 0)
+    }
+
+    if ($WorkingAreas.Count -eq 0) {
+        return New-Object System.Drawing.Point([int]$x, [int]$y)
+    }
+
+    $bestPoint = $null
+    $bestDistance = [double]::PositiveInfinity
+    foreach ($area in $WorkingAreas) {
+        $maxX = [Math]::Max($area.Left, $area.Right - $Width)
+        $maxY = [Math]::Max($area.Top, $area.Bottom - $Height)
+        $candidateX = [Math]::Min([Math]::Max([int]$x, $area.Left), $maxX)
+        $candidateY = [Math]::Min([Math]::Max([int]$y, $area.Top), $maxY)
+        $distanceX = [double]$candidateX - [double]$x
+        $distanceY = [double]$candidateY - [double]$y
+        $distance = ($distanceX * $distanceX) + ($distanceY * $distanceY)
+
+        if ($distance -lt $bestDistance) {
+            $bestDistance = $distance
+            $bestPoint = New-Object System.Drawing.Point($candidateX, $candidateY)
+        }
+    }
+
+    return $bestPoint
+}
+
 function New-BatteryRuntimeState {
     return @{
         RemainingMinutes = $null
@@ -129,7 +295,6 @@ function Reset-BatteryRuntimeState {
     $State.RemainingMinutes = $null
     $State.LastUnbiasedTime = $null
     $State.LastSampleUnbiasedTime = $null
-    $State.MinutesPerPercentHistory = @()
     $State.LastObservedPercent = $null
     $State.IsEstimateRecalculationPending = $false
     $State.IsDischarging = $false
@@ -245,7 +410,6 @@ function Update-BatteryRuntime {
 
     if ($Status -eq "Discharging") {
         if (-not $State.IsDischarging -or -not $State.IsInitialized) {
-            $State.MinutesPerPercentHistory = @()
             $State.RemainingMinutes = $null
             $State.IsDischarging = $true
             $State.IsInitialized = $true
@@ -338,5 +502,6 @@ function Update-BatteryRuntime {
     return $State
 }
 
-Export-ModuleMember -Function Initialize-WidgetConfigFile, New-BatteryRuntimeState, `
+Export-ModuleMember -Function Initialize-WidgetConfigFile, Get-WidgetRuntimeData, `
+    Save-WidgetRuntimeData, Get-WidgetWindowLocation, New-BatteryRuntimeState, `
     Get-BatteryRuntimeStatus, Update-BatteryRuntime

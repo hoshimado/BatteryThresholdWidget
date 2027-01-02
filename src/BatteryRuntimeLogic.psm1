@@ -1,3 +1,44 @@
+function Initialize-WidgetConfigFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ConfigPath,
+        [Parameter(Mandatory = $true)]
+        [string]$DefaultConfigPath
+    )
+
+    if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+        return
+    }
+
+    if (-not (Test-Path -LiteralPath $DefaultConfigPath -PathType Leaf)) {
+        return
+    }
+
+    $temporaryPath = Join-Path (Split-Path -Parent $ConfigPath) (
+        [System.IO.Path]::GetFileName($ConfigPath) + "." +
+        [guid]::NewGuid().ToString("N") + ".tmp"
+    )
+
+    try {
+        [System.IO.File]::Copy($DefaultConfigPath, $temporaryPath, $false)
+        try {
+            [System.IO.File]::Move($temporaryPath, $ConfigPath)
+        }
+        catch [System.IO.IOException] {
+            if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+                return
+            }
+
+            throw
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
+            Remove-Item -LiteralPath $temporaryPath -Force
+        }
+    }
+}
+
 function New-BatteryRuntimeState {
     return @{
         RemainingMinutes = $null
@@ -297,5 +338,5 @@ function Update-BatteryRuntime {
     return $State
 }
 
-Export-ModuleMember -Function New-BatteryRuntimeState, Get-BatteryRuntimeStatus, `
-    Update-BatteryRuntime
+Export-ModuleMember -Function Initialize-WidgetConfigFile, New-BatteryRuntimeState, `
+    Get-BatteryRuntimeStatus, Update-BatteryRuntime

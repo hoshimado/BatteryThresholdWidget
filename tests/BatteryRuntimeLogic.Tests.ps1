@@ -23,6 +23,62 @@ Describe "Get-BatteryRuntimeStatus" {
     }
 }
 
+Describe "Initialize-WidgetConfigFile" {
+    BeforeEach {
+        $script:configFixtureDirectory = Join-Path ([System.IO.Path]::GetTempPath()) (
+            [guid]::NewGuid().ToString("N")
+        )
+        New-Item -ItemType Directory -Path $script:configFixtureDirectory | Out-Null
+        $script:configFixturePath = Join-Path $script:configFixtureDirectory "config.json"
+        $script:defaultConfigFixturePath = Join-Path $script:configFixtureDirectory "config.json.default"
+    }
+
+    AfterEach {
+        if (Test-Path -LiteralPath $script:configFixtureDirectory -PathType Container) {
+            Remove-Item -LiteralPath $script:configFixtureDirectory -Recurse -Force
+        }
+    }
+
+    It "creates a valid config from the default file when missing" {
+        $defaultJson = '{"UiBackgroundColor":"LightYellow","UiWindowOpacity":0.5}'
+        Set-Content -LiteralPath $script:defaultConfigFixturePath -Value $defaultJson -Encoding UTF8
+
+        Initialize-WidgetConfigFile `
+            -ConfigPath $script:configFixturePath `
+            -DefaultConfigPath $script:defaultConfigFixturePath
+
+        $createdConfig = Get-Content -LiteralPath $script:configFixturePath -Raw -Encoding UTF8 |
+            ConvertFrom-Json
+        $createdConfig.UiBackgroundColor | Should -Be "LightYellow"
+        $createdConfig.UiWindowOpacity | Should -Be 0.5
+    }
+
+    It "preserves an existing config on repeated initialization" {
+        $existingJson = '{"UiWindowOpacity":0.8}'
+        $defaultJson = '{"UiWindowOpacity":0.5}'
+        Set-Content -LiteralPath $script:configFixturePath -Value $existingJson -Encoding UTF8
+        Set-Content -LiteralPath $script:defaultConfigFixturePath -Value $defaultJson -Encoding UTF8
+
+        Initialize-WidgetConfigFile `
+            -ConfigPath $script:configFixturePath `
+            -DefaultConfigPath $script:defaultConfigFixturePath
+        Initialize-WidgetConfigFile `
+            -ConfigPath $script:configFixturePath `
+            -DefaultConfigPath $script:defaultConfigFixturePath
+
+        (Get-Content -LiteralPath $script:configFixturePath -Raw -Encoding UTF8).Trim() |
+            Should -Be $existingJson
+    }
+
+    It "leaves config creation to the in-memory defaults when the default file is missing" {
+        Initialize-WidgetConfigFile `
+            -ConfigPath $script:configFixturePath `
+            -DefaultConfigPath $script:defaultConfigFixturePath
+
+        Test-Path -LiteralPath $script:configFixturePath | Should -Be $false
+    }
+}
+
 Describe "Update-BatteryRuntime" {
     BeforeEach {
         $script:state = New-BatteryRuntimeState

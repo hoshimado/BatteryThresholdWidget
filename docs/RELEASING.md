@@ -46,12 +46,12 @@ https://docs.github.com/en/repositories/releasing-projects-on-github/about-relea
 Zipには次のファイルをルート直下に含めます。
 
 - `BatteryThresholdWidget.exe`
-- `config.json`
+- `config.json.default`
 - `LICENSE`
 - `README.md`
 - `CONFIGURATION.md`
 
-GitHub ActionsのArtifactはビルド成果物の受け渡しに使い、利用者向けZipはReleaseのAssetsに別途登録します。GitHubが自動生成するSource codeアーカイブは配布Zipの代わりではありません。
+`config.json` は初回起動時にアプリが作成するため、配布Zipには含めません。これにより、既存環境へZipを上書き展開しても利用者の設定ファイルと衝突しません。GitHub ActionsのArtifactはビルド成果物の受け渡しに使い、利用者向けZipはReleaseのAssetsに別途登録します。GitHubが自動生成するSource codeアーカイブは配布Zipの代わりではありません。
 
 ## 所有者チェックについて
 

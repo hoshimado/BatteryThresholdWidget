@@ -1,7 +1,13 @@
 # 設定ファイルの仕様
 
-`config.json` にウィジェットの設定を保存します。配布ZIPでは、
-`BatteryThresholdWidget.exe` と同じフォルダーにあります。
+`config.json` にウィジェットの設定を保存します。初回起動時に、配布ZIPに含まれる
+`config.json.default` をもとに `BatteryThresholdWidget.exe` と同じフォルダーへ作成されます。
+`config.json.default` は初期設定用のひな型であり、利用者が編集するファイルではありません。
+ひな型がない場合は `config.json` を作成せず、アプリ内の既定値をメモリー上で使用します。
+
+既存環境を更新するときは、新しい配布ZIPを既存のフォルダーへ展開してください。
+配布ZIPには `config.json` が含まれないため、既存の設定は上書きされません。
+アプリ起動時も、すでに `config.json` がある場合はその内容を維持します。
 
 設定変更には設定ダイアログの使用を推奨します。ファイルを直接編集する場合は、
 `config.json` のバックアップを作成し、以下の設定値だけを変更してください。
@@ -30,10 +36,11 @@ JSONの残りの構造は変更しないでください。
 
 ## 設定画面用の補助情報
 
-配布する `config.json` には、`UiBackgroundColor_Reference`、`UiWindowOpacity_Slider`、
+`config.json.default` には、`UiBackgroundColor_Reference`、`UiWindowOpacity_Slider`、
 `BatteryChargeRemainingThreshold_CustomStyle`、`BatteryHistoryCount_CustomStyle` なども含まれます。
 これらは設定ダイアログで使う説明、表示名、入力範囲などの情報であり、利用者向けの設定値ではありません。
-変更せず、そのまま残してください。特に `*_CustomStyle` を変更・削除すると、対応する設定項目が
+これらの情報は初回作成される `config.json` に引き継がれます。変更せず、そのまま残してください。
+特に `*_CustomStyle` を変更・削除すると、対応する設定項目が
 ダイアログに表示されなくなることがあります。
 
 設定値がない場合は、その項目の既定値が使われます。不正なJSONや記載した範囲外の値を設定すると、

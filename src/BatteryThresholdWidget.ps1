@@ -47,6 +47,7 @@ $script:WIDGET_VERSION = [string]$versionInfo.version
 
 # 設定ファイルから読み込む：相対パス
 Set-Variable -Name CONFIG_PATH -Value (Join-Path $MySelfDir "config.json") -Option Constant
+Set-Variable -Name RUNTIME_STATE_PATH -Value (Join-Path $MySelfDir "runtime-state.json") -Option Constant
 # 絶対パスを使う場合
 # Set-Variable -Name CONFIG_PATH -Value "C:\Tools\BatteryWidget\config.json" -Option Constant
 $defaultConfig = @{
@@ -120,11 +121,16 @@ function ConvertTo-WidgetColor {
     return [System.Drawing.Color]::FromName($ColorValue)
 }
 
-# 残り時間の計算はUIから分離し、単体テスト可能なモジュールで管理する。
-# TODO: 現状、起動時の設定ファイルの初期化処理もはいっている。「バッテリー残量算出」とは別なので、別のモジュールに分けるかは要検討（分けると可読性は上がるが、マージ処理が増える）。
-# <BUILD:INLINE BatteryRuntimeLogic.psm1>
-Import-Module (Join-Path $MySelfDir "BatteryRuntimeLogic.psm1") -Force
-# </BUILD:INLINE BatteryRuntimeLogic.psm1>
+# ウィジェットのコア処理（現状は以下が対象）はUIから分離し、単体テスト可能なモジュールで管理する。
+# - バッテリー状態と残り時間の算出
+# - バッテリー履歴の更新
+# - 設定ファイルの初期化
+# - ウィンドウ位置・バッテリー履歴の状態管理ファイルの読み書き
+# - ウィンドウ位置の有効性確認と画面内への補正
+# ビルド時には、このモジュールをメインスクリプトへインライン展開する。
+# <BUILD:INLINE BatteryWidgetCore.psm1>
+Import-Module (Join-Path $MySelfDir "BatteryWidgetCore.psm1") -Force
+# </BUILD:INLINE BatteryWidgetCore.psm1>
 
 try {
     Initialize-WidgetConfigFile `
@@ -149,6 +155,12 @@ Read-WidgetConfig -CONFIG_PATH $CONFIG_PATH
 
 
 $script:batteryRuntimeState = New-BatteryRuntimeState
+$script:widgetRuntimeData = Get-WidgetRuntimeData `
+    -Path $RUNTIME_STATE_PATH `
+    -BatteryHistoryCount $script:HISTORY_COUNT
+$script:batteryRuntimeState.MinutesPerPercentHistory = @(
+    $script:widgetRuntimeData.MinutesPerPercentHistory
+)
 
 # 表示データを取得して返す。
 # ※バッテリー以外のガジェットを作る場合は、この関数だけ差し替える。
@@ -401,6 +413,35 @@ function Initialize-WidgetWindow {
     $form.Size = New-Object Drawing.Size($WINDOW_WIDTH, $WINDOW_HEIGHT)
     $form.Opacity = $script:WINDOW_OPACITY
     $form.BackColor = ConvertTo-WidgetColor -ColorValue $script:BACKGROUND_COLOR
+    $workingAreas = @(
+        [System.Windows.Forms.Screen]::AllScreens |
+            ForEach-Object { $_.WorkingArea }
+    )
+    $form.Location = Get-WidgetWindowLocation `
+        -SavedX $script:widgetRuntimeData.WindowX `
+        -SavedY $script:widgetRuntimeData.WindowY `
+        -Width $WINDOW_WIDTH `
+        -Height $WINDOW_HEIGHT `
+        -WorkingAreas $workingAreas
+    $form.Add_FormClosing({
+        param($sender, $e)
+
+        try {
+            Save-WidgetRuntimeData `
+                -Path $RUNTIME_STATE_PATH `
+                -WindowX $sender.Location.X `
+                -WindowY $sender.Location.Y `
+                -MinutesPerPercentHistory $script:batteryRuntimeState.MinutesPerPercentHistory
+        }
+        catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                "実行状態を保存できませんでした。`r`n$($_.Exception.Message)",
+                "保存エラー",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            ) | Out-Null
+        }
+    })
 
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
     $settingsItem = $menu.Items.Add("設定ダイアログを開く")

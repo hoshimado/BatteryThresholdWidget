@@ -1,5 +1,6 @@
 $sourceDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) "src"
-$modulePath = Join-Path $sourceDirectory "BatteryRuntimeLogic.psm1"
+$modulePath = Join-Path $sourceDirectory "BatteryWidgetCore.psm1"
+Add-Type -AssemblyName System.Drawing
 Import-Module $modulePath -Force
 
 Describe "Get-BatteryRuntimeStatus" {
@@ -76,6 +77,91 @@ Describe "Initialize-WidgetConfigFile" {
             -DefaultConfigPath $script:defaultConfigFixturePath
 
         Test-Path -LiteralPath $script:configFixturePath | Should -Be $false
+    }
+}
+
+Describe "Widget runtime data persistence" {
+    BeforeEach {
+        $script:runtimeFixtureDirectory = Join-Path ([System.IO.Path]::GetTempPath()) (
+            [guid]::NewGuid().ToString("N")
+        )
+        New-Item -ItemType Directory -Path $script:runtimeFixtureDirectory | Out-Null
+        $script:runtimeFixturePath = Join-Path $script:runtimeFixtureDirectory "runtime-state.json"
+    }
+
+    AfterEach {
+        if (Test-Path -LiteralPath $script:runtimeFixtureDirectory -PathType Container) {
+            Remove-Item -LiteralPath $script:runtimeFixtureDirectory -Recurse -Force
+        }
+    }
+
+    It "round-trips the window position and history" {
+        Save-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -WindowX 120 -WindowY 240 -MinutesPerPercentHistory @(1.25, 2.5)
+
+        $runtimeData = Get-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -BatteryHistoryCount 11
+
+        $runtimeData.WindowX | Should -Be 120
+        $runtimeData.WindowY | Should -Be 240
+        $runtimeData.MinutesPerPercentHistory.Count | Should -Be 2
+        $runtimeData.MinutesPerPercentHistory[0] | Should -Be 1.25
+        $runtimeData.MinutesPerPercentHistory[1] | Should -Be 2.5
+    }
+
+    It "atomically replaces prior data and accepts an empty history" {
+        Save-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -WindowX 120 -WindowY 240 -MinutesPerPercentHistory @(1.25)
+        Save-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -WindowX 300 -WindowY 400 -MinutesPerPercentHistory @()
+
+        $runtimeData = Get-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -BatteryHistoryCount 11
+
+        $runtimeData.WindowX | Should -Be 300
+        $runtimeData.WindowY | Should -Be 400
+        $runtimeData.MinutesPerPercentHistory.Count | Should -Be 0
+    }
+
+    It "filters invalid samples and retains only the newest configured count" {
+        Set-Content -LiteralPath $script:runtimeFixturePath -Encoding UTF8 -Value (
+            '{"WindowX":10,"WindowY":20,"MinutesPerPercentHistory":' +
+            '[1,0,-1,"invalid",null,2,3,4]}'
+        )
+
+        $runtimeData = Get-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -BatteryHistoryCount 2
+
+        $runtimeData.MinutesPerPercentHistory.Count | Should -Be 2
+        $runtimeData.MinutesPerPercentHistory[0] | Should -Be 3
+        $runtimeData.MinutesPerPercentHistory[1] | Should -Be 4
+    }
+
+    It "starts with default runtime data when missing or corrupted" {
+        $runtimeData = Get-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -BatteryHistoryCount 11
+        $runtimeData.WindowX | Should -Be $null
+        $runtimeData.WindowY | Should -Be $null
+        $runtimeData.MinutesPerPercentHistory.Count | Should -Be 0
+
+        Set-Content -LiteralPath $script:runtimeFixturePath -Encoding UTF8 -Value "{"
+        $runtimeData = Get-WidgetRuntimeData -Path $script:runtimeFixturePath `
+            -BatteryHistoryCount 11
+        $runtimeData.WindowX | Should -Be $null
+        $runtimeData.MinutesPerPercentHistory.Count | Should -Be 0
+    }
+
+    It "uses default coordinates for invalid positions and clamps saved positions into a display" {
+        $workingArea = New-Object System.Drawing.Rectangle(0, 0, 800, 600)
+        $defaultLocation = Get-WidgetWindowLocation -SavedX $null -SavedY 30 `
+            -Width 140 -Height 75 -WorkingAreas @($workingArea)
+        $defaultLocation.X | Should -Be 0
+        $defaultLocation.Y | Should -Be 0
+
+        $clampedLocation = Get-WidgetWindowLocation -SavedX 2000 -SavedY -500 `
+            -Width 140 -Height 75 -WorkingAreas @($workingArea)
+        $clampedLocation.X | Should -Be 660
+        $clampedLocation.Y | Should -Be 0
     }
 }
 
@@ -280,7 +366,7 @@ Describe "Update-BatteryRuntime" {
         $script:state.RemainingMinutes | Should -Be 74.5
     }
 
-    It "clears prediction state on charging, AC, or full charge and reinitializes discharge" {
+    It "clears transient prediction state on charge and retains history for discharge" {
         Update-BatteryRuntime -State $script:state -Status Discharging `
             -BatteryPercent 80 -EstimatedRunTime 120 -CurrentUnbiasedTime 1000000000 `
             -Threshold 30 | Out-Null
@@ -288,11 +374,21 @@ Describe "Update-BatteryRuntime" {
             -BatteryPercent 80 -CurrentUnbiasedTime 1600000000 -Threshold 30 | Out-Null
 
         $script:state.RemainingMinutes | Should -Be $null
-        $script:state.MinutesPerPercentHistory.Count | Should -Be 0
+        $script:state.MinutesPerPercentHistory.Count | Should -Be 1
 
         Update-BatteryRuntime -State $script:state -Status Discharging `
             -BatteryPercent 80 -EstimatedRunTime 80 -CurrentUnbiasedTime 2200000000 `
             -Threshold 30 | Out-Null
-        $script:state.RemainingMinutes | Should -Be 50.0
+        $script:state.RemainingMinutes | Should -Be 62.5
+    }
+
+    It "uses restored history when reinitializing discharge after restart" {
+        $script:state.MinutesPerPercentHistory = @(1.5, 2.0, 2.5)
+        Update-BatteryRuntime -State $script:state -Status Discharging `
+            -BatteryPercent 80 -EstimatedRunTime 0 -CurrentUnbiasedTime 1000000000 `
+            -Threshold 30 -BatteryHistoryCount 3 | Out-Null
+
+        $script:state.RemainingMinutes | Should -Be 100.0
+        $script:state.MinutesPerPercentHistory.Count | Should -Be 3
     }
 }

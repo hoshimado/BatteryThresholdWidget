@@ -15,7 +15,85 @@ env:
   BATTERY_WIDGET_PATH: ${{ vars.BATTERY_WIDGET_PATH }}
 
 jobs:
+  # 対象ディレクトリの位置を任意に変更できるよう、BATTERY_WIDGET_PATH 変数で指定しています。
+  # 対象ディレクトリで変更があった時のみbuildジョブを実行したいため、
+  # しかし on.*.paths では変数を展開できないため、変更有無をこのジョブで判定します。
+  changes:
+    runs-on: windows-latest
+    outputs:
+      widget_changed: ${{ steps.filter.outputs.widget_changed }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for changes under the widget directory
+        id: filter
+        shell: powershell
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $widgetRelativePath = $env:BATTERY_WIDGET_PATH
+          if ([string]::IsNullOrWhiteSpace($widgetRelativePath)) {
+            $widgetRelativePath = '.'
+          }
+          if ([System.IO.Path]::IsPathRooted($widgetRelativePath)) {
+            throw 'BATTERY_WIDGET_PATH must be relative to the repository root.'
+          }
+
+          $workspacePath = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
+          $widgetPath = [System.IO.Path]::GetFullPath((Join-Path $workspacePath $widgetRelativePath))
+          $workspacePrefix = $workspacePath.TrimEnd('\') + '\'
+          if (-not $widgetPath.Equals($workspacePath, [System.StringComparison]::OrdinalIgnoreCase) -and
+              -not $widgetPath.StartsWith($workspacePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'BATTERY_WIDGET_PATH must resolve inside the repository.'
+          }
+          $widgetDirectory = $widgetPath.Substring($workspacePath.TrimEnd('\').Length).TrimStart('\').Replace('\', '/')
+
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $baseSha = $env:PR_BASE
+            $headSha = $env:PR_HEAD
+          } else {
+            $baseSha = $env:PUSH_BEFORE
+            $headSha = $env:PUSH_AFTER
+          }
+          if ([string]::IsNullOrWhiteSpace($headSha)) {
+            throw 'Could not determine the head commit for the change check.'
+          }
+
+          if ($baseSha -match '^0+$') {
+            $changedFiles = git diff-tree --root --no-commit-id --name-only -r $headSha
+          } else {
+            $changedFiles = git diff --name-only $baseSha $headSha
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not determine changed files.'
+          }
+
+          $widgetChanged = $widgetDirectory.Length -eq 0
+          foreach ($changedFile in $changedFiles) {
+            $normalizedFile = $changedFile.Replace('\', '/')
+            if ($widgetChanged -or
+                $normalizedFile.Equals($widgetDirectory, [System.StringComparison]::OrdinalIgnoreCase) -or
+                $normalizedFile.StartsWith($widgetDirectory + '/', [System.StringComparison]::OrdinalIgnoreCase)) {
+              $widgetChanged = $true
+              break
+            }
+          }
+
+          $outputLine = "widget_changed=$($widgetChanged.ToString().ToLowerInvariant())`n"
+          $utf8NoBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $outputLine, $utf8NoBom)
+
   build:
+    needs: changes
+    if: needs.changes.outputs.widget_changed == 'true'
     runs-on: windows-latest
 
     steps:
@@ -69,13 +147,17 @@ jobs:
           $distPath = Join-Path $widgetPath 'dist'
           $filesToPackage = @(
             'BatteryThresholdWidget.exe',
-            'config.json',
+            'config.json.default',
             'CONFIGURATION.md',
             'LICENSE',
             'README.md'
           )
           $artifactFiles = $filesToPackage | ForEach-Object {
-            Join-Path $distPath $_
+            $artifactPath = Join-Path $distPath $_
+            if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+              throw "Required artifact file was not found: $artifactPath"
+            }
+            $artifactPath
           }
 
           $delimiter = [guid]::NewGuid().ToString()

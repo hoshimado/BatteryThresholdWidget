@@ -11,12 +11,13 @@ if errorlevel 1 exit /b %errorlevel%
 
 echo Copying additional files to the dist folder...
 copy "%WIDGET_DIR%\version.json" "%WIDGET_DIR%\dist\version.json"
-copy "%WIDGET_DIR%\src\config.json" "%WIDGET_DIR%\dist\config.json"
+copy "%WIDGET_DIR%\src\config.json.default" "%WIDGET_DIR%\dist\config.json.default"
+if errorlevel 1 exit /b %errorlevel%
 copy /Y "%WIDGET_DIR%\docs-distribution\*" "%WIDGET_DIR%\dist\"
 if errorlevel 1 exit /b %errorlevel%
 set "README_PATH=%WIDGET_DIR%\README.md"
 set "LICENSE_PATH=%WIDGET_DIR%\LICENSE"
-if not exist "%LICENSE_PATH%" ( 
+if not exist "%LICENSE_PATH%" (
     set "README_PATH=%WIDGET_DIR%\README-Pub.md"
     set "LICENSE_PATH=%WIDGET_DIR%\..\..\LICENSE"
 )

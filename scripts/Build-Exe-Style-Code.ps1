@@ -6,15 +6,15 @@ $ErrorActionPreference = "Stop"
 $widgetRoot = Split-Path -Parent $PSScriptRoot
 $sourceDirectory = Join-Path $widgetRoot "src"
 $entryPath = Join-Path $sourceDirectory "BatteryThresholdWidget.ps1"
-$modulePath = Join-Path $sourceDirectory "BatteryRuntimeLogic.psm1"
+$modulePath = Join-Path $sourceDirectory "BatteryWidgetCore.psm1"
 $versionPath = Join-Path $widgetRoot "version.json"
 $outputDirectory = Join-Path $widgetRoot "dist"
 $outputPath = Join-Path $outputDirectory "BatteryThresholdWidget-Exe.ps1"
 $versionStartMarker = "# <BUILD:VERSION>"
 $versionEndMarker = "# </BUILD:VERSION>"
-$startMarker = "# <BUILD:INLINE BatteryRuntimeLogic.psm1>"
-$endMarker = "# </BUILD:INLINE BatteryRuntimeLogic.psm1>"
-$importStatement = 'Import-Module (Join-Path $MySelfDir "BatteryRuntimeLogic.psm1") -Force'
+$startMarker = "# <BUILD:INLINE BatteryWidgetCore.psm1>"
+$endMarker = "# </BUILD:INLINE BatteryWidgetCore.psm1>"
+$importStatement = 'Import-Module (Join-Path $MySelfDir "BatteryWidgetCore.psm1") -Force'
 
 foreach ($path in @($entryPath, $modulePath, $versionPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -117,7 +117,7 @@ $importBlock = $entryText.Substring(
     $endIndex - ($startIndex + $startMarker.Length)
 ).Trim()
 if ($importBlock -cne $importStatement) {
-    throw "The marked block must contain only the expected BatteryRuntimeLogic import statement."
+    throw "The marked block must contain only the expected BatteryWidgetCore import statement."
 }
 
 $moduleTokens = $null
